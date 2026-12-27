@@ -167,12 +167,9 @@ pytest -q
 
 AI usage stayed low and was limited to the main build, security, and deployment work. Keys were never committed.
 
-| Area | AI used | What it did |
-| --- | --- | --- |
-| Main app build | Cursor agent, low volume | Scaffolded stages, kept the fixed endpoints, and added scorecards, crease, and admin controls |
 | Security | Cursor agent, review only | JWT Bearer roles, bcrypt, server-side prediction lock, chat rate limit, moderation fallback, CORS |
 | Deployment | Cursor agent | Netlify UI hosting, public API wiring, CORS for `*.netlify.app` |
-| In-product commentary, Ask, moderation, summaries | Gemini or Groq only when a key is set | One-line commentary, grounded Ask, chat check, innings summary |
+| One-line commentary, grounded Ask, chat check, innings summary |
 | Fallback with no key | None | Template commentary, local blocklist, keyword Ask |
 
 The coding assistant did not receive permission to print or commit `GEMINI_API_KEY`, `GROQ_API_KEY`, `JWT_SECRET`, or `.env`.
