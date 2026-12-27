@@ -1,0 +1,16 @@
+# Netlify hosts the React UI only. The FastAPI match server, WebSockets,
+# Postgres, and Redis stay on a separate always-on host.
+
+[build]
+  base = "frontend"
+  command = "npm run build"
+  # This CLI resolved publish from the repo root, so point at frontend/dist.
+  publish = "frontend/dist"
+
+[build.environment]
+  NODE_VERSION = "22"
+
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
