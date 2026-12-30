@@ -190,42 +190,87 @@ async function apiFetch(path: string, init?: RequestInit): Promise<Response> {
   return response
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms))
+}
+
+function isRetryableApiError(error: unknown): boolean {
+  if (error instanceof Error && error.name === 'AuthRejected') return false
+  const message = error instanceof Error ? error.message : ''
+  return (
+    message !== 'Invalid token' &&
+    message !== 'Not authenticated' &&
+    message !== 'Account banned' &&
+    message !== 'Account timed out'
+  )
+}
+
+async function withApiRetry<T>(work: () => Promise<T>, attempts = 24, delayMs = 3000): Promise<T> {
+  let lastError: unknown
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    try {
+      return await work()
+    } catch (error) {
+      lastError = error
+      if (!isRetryableApiError(error) || attempt === attempts - 1) break
+      await sleep(delayMs)
+    }
+  }
+  throw lastError
+}
+
 export async function getHealth(): Promise<{ status: string }> {
-  const response = await apiFetch('/api/health')
-  return (await response.json()) as { status: string }
+  return withApiRetry(async () => {
+    const response = await apiFetch('/api/health')
+    const body = (await response.json()) as { status: string }
+    if (body.status !== 'ok') throw new Error('API health check failed')
+    return body
+  })
+}
+
+export async function waitForMatches(token: string): Promise<Match[]> {
+  return withApiRetry(() => listMatches(token))
+}
+
+export async function waitForBalls(token: string, matchId: string, since: number): Promise<Ball[]> {
+  return withApiRetry(() => listBalls(token, matchId, since))
+}
+
+async function postAuth(path: string, body: Record<string, string>): Promise<AuthResponse> {
+  return withApiRetry(async () => {
+    const response = await fetch(
+      apiUrl(path),
+      withTunnelHeaders({
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      }),
+    )
+    if (response.status >= 500) throw new Error(`Request failed (${response.status})`)
+    if (!response.ok) {
+      const error = new Error(await parseError(response))
+      error.name = 'AuthRejected'
+      throw error
+    }
+    return (await response.json()) as AuthResponse
+  })
 }
 
 export async function signup(email: string, password: string, name: string): Promise<AuthResponse> {
-  const response = await fetch(
-    apiUrl('/api/auth/signup'),
-    withTunnelHeaders({
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, password, name }),
-    }),
-  )
-  if (!response.ok) throw new Error(await parseError(response))
-  return (await response.json()) as AuthResponse
+  return postAuth('/api/auth/signup', { email, password, name })
 }
 
 export async function login(email: string, password: string): Promise<AuthResponse> {
-  const response = await fetch(
-    apiUrl('/api/auth/login'),
-    withTunnelHeaders({
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, password }),
-    }),
-  )
-  if (!response.ok) throw new Error(await parseError(response))
-  return (await response.json()) as AuthResponse
+  return postAuth('/api/auth/login', { email, password })
 }
 
 export async function getMe(token: string): Promise<User> {
-  const response = await apiFetch('/api/auth/me', {
-    headers: { Authorization: `Bearer ${token}` },
+  return withApiRetry(async () => {
+    const response = await apiFetch('/api/auth/me', {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+    return (await response.json()) as User
   })
-  return (await response.json()) as User
 }
 
 export async function listMatches(token: string): Promise<Match[]> {

@@ -2,7 +2,7 @@ from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
 
 from app.db import SessionLocal
 from app.models import Match
-from app.serialize import ball_to_message, load_scorecard_balls
+from app.serialize import balls_for_current_cycle, balls_to_messages, load_scorecard_balls
 from app.ws_hub import ClientSession, hub
 
 router = APIRouter()
@@ -31,8 +31,8 @@ async def match_feed(
     db = SessionLocal()
     try:
         match = db.get(Match, matchId)
-        balls = load_scorecard_balls(db, match) if match is not None else []
-        missed = [ball_to_message(ball, balls) for ball in balls if ball.seq > since]
+        balls = balls_for_current_cycle(match, load_scorecard_balls(db, match)) if match is not None else []
+        missed = balls_to_messages(balls, since)
     finally:
         db.close()
     try:

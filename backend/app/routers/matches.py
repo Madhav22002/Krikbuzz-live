@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 from app.ask import answer_question, answer_spoken_question
 from app.db import get_db
 from app.deps import get_current_user, require_admin
-from app.models import ChatMessage, InningsSummary, Match, Prediction, User
+from app.models import Ball, ChatMessage, InningsSummary, Match, Prediction, User
 from app.moderation import is_abusive
 from app.predictions import BUCKETS, open_prediction_slot, score_completed_overs
 from app.rate_limit import allow_chat
@@ -30,16 +30,28 @@ from app.schemas import (
 )
 from app.scoring import current_score
 from app.serialize import LIVE_MATCH_ID as SCORECARD_LIVE_ID
-from app.serialize import ball_to_out, load_scorecard_balls, resolve_played_cycle, scorecard_cycle
+from app.serialize import (
+    balls_for_current_cycle,
+    balls_to_out,
+    load_match_balls,
+    load_scorecard_balls,
+    resolve_played_cycle,
+    scorecard_cycle,
+)
 from app.simulator import LIVE_MATCH_ID, simulator
 from app.ws_hub import hub
 
 router = APIRouter(prefix="/api/matches", tags=["matches"])
 
 
-def _to_match_out(db: Session, match: Match) -> MatchOut:
-    balls = load_scorecard_balls(db, match)
-    cycle = scorecard_cycle(db, match, balls)
+def _to_match_out(
+    db: Session,
+    match: Match,
+    demo_balls: list[Ball] | None = None,
+    demo: Match | None = None,
+) -> MatchOut:
+    balls = load_scorecard_balls(db, match, demo_balls=demo_balls, demo=demo)
+    cycle = scorecard_cycle(db, match, balls, demo_balls=demo_balls, demo=demo)
     score = current_score(balls, cycle)
     return MatchOut(
         id=match.id,
@@ -75,7 +87,9 @@ def list_matches(
     matches = list(db.scalars(select(Match)).all())
     status_order = {"live": 0, "completed": 1, "scheduled": 2}
     matches.sort(key=lambda match: (status_order.get(match.status, 9), match.id != "demo", match.id))
-    return [_to_match_out(db, match) for match in matches]
+    demo = next((match for match in matches if match.id == LIVE_MATCH_ID), None)
+    demo_balls = load_match_balls(db, LIVE_MATCH_ID)
+    return [_to_match_out(db, match, demo_balls=demo_balls, demo=demo) for match in matches]
 
 
 @router.get("/{match_id}/innings-summaries", response_model=InningsSummariesResponse)
@@ -121,9 +135,8 @@ def list_balls(
     db: Session = Depends(get_db),
 ) -> BallsResponse:
     match = _require_match(db, match_id)
-    all_balls = load_scorecard_balls(db, match)
-    balls = [ball for ball in all_balls if ball.seq > since]
-    return BallsResponse(balls=[ball_to_out(ball, all_balls) for ball in balls])
+    all_balls = balls_for_current_cycle(match, load_scorecard_balls(db, match))
+    return BallsResponse(balls=balls_to_out(all_balls, since))
 
 
 @router.post("/{match_id}/simulate", response_model=SimulateResponse)

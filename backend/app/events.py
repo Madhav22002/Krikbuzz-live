@@ -7,9 +7,10 @@ from app.db import SessionLocal
 from app.models import Ball, Match, Prediction, User
 from app.predictions import score_completed_overs
 from app.push import notify_wicket
+from app.llm import complete
 from app.scoring import current_score
 from app.serialize import ball_to_message, load_match_balls
-from app.summary import maybe_store_innings_summary, summary_payload
+from app.summary import prepare_innings_summary, store_innings_summary, summary_payload
 from app.ws_hub import hub
 
 
@@ -35,13 +36,23 @@ async def on_ball_committed(match_id: str, seq: int) -> None:
 
 async def _publish_commentary(match_id: str, seq: int) -> None:
     db = SessionLocal()
-    text = ""
+    ball = None
     try:
         ball = db.scalar(select(Ball).where(Ball.match_id == match_id, Ball.seq == seq))
         if ball is None:
             return
-        text = await generate_commentary(ball)
-        ball.commentary = text
+        db.expunge(ball)
+    finally:
+        db.close()
+    if ball is None:
+        return
+    text = await generate_commentary(ball)
+    db = SessionLocal()
+    try:
+        stored = db.scalar(select(Ball).where(Ball.match_id == match_id, Ball.seq == seq))
+        if stored is None:
+            return
+        stored.commentary = text
         db.commit()
     finally:
         db.close()
@@ -51,12 +62,22 @@ async def _publish_commentary(match_id: str, seq: int) -> None:
 
 async def _publish_innings_summary(match_id: str) -> None:
     db = SessionLocal()
-    payload = None
+    draft = None
     try:
         match = db.get(Match, match_id)
         if match is None:
             return
-        row = await maybe_store_innings_summary(db, match)
+        draft = prepare_innings_summary(db, match)
+    finally:
+        db.close()
+    if draft is None:
+        return
+    generated = await complete(draft.prompt)
+    summary = generated.splitlines()[0][:500] if generated else draft.summary
+    db = SessionLocal()
+    payload = None
+    try:
+        row = store_innings_summary(db, draft, summary)
         if row is not None:
             payload = summary_payload(row)
     finally:

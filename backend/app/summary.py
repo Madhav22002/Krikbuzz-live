@@ -1,4 +1,5 @@
 from collections import defaultdict
+from dataclasses import dataclass
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -69,7 +70,17 @@ def template_summary(match: Match, balls: list[Ball], cycle: int, innings: int, 
     )
 
 
-async def maybe_store_innings_summary(db: Session, match: Match) -> InningsSummary | None:
+@dataclass
+class InningsSummaryDraft:
+    match_id: str
+    cycle: int
+    innings: int
+    summary: str
+    highlights: list[str]
+    prompt: str
+
+
+def prepare_innings_summary(db: Session, match: Match) -> InningsSummaryDraft | None:
     balls = load_match_balls(db, match.id)
     innings = innings_just_finished(balls, match.cycle)
     if innings is None:
@@ -91,23 +102,48 @@ async def maybe_store_innings_summary(db: Session, match: Match) -> InningsSumma
         "Do not invent numbers or players.\n"
         f"{summary}"
     )
-    generated = await complete(prompt)
-    if generated:
-        summary = generated.splitlines()[0][:500]
-
-    row = InningsSummary(
+    return InningsSummaryDraft(
         match_id=match.id,
         cycle=match.cycle,
         innings=innings,
         summary=summary,
-        highlight_one=highlights[0],
-        highlight_two=highlights[1],
-        highlight_three=highlights[2],
+        highlights=highlights,
+        prompt=prompt,
+    )
+
+
+def store_innings_summary(db: Session, draft: InningsSummaryDraft, summary: str) -> InningsSummary | None:
+    existing = db.scalar(
+        select(InningsSummary).where(
+            InningsSummary.match_id == draft.match_id,
+            InningsSummary.cycle == draft.cycle,
+            InningsSummary.innings == draft.innings,
+        )
+    )
+    if existing is not None:
+        return None
+    row = InningsSummary(
+        match_id=draft.match_id,
+        cycle=draft.cycle,
+        innings=draft.innings,
+        summary=summary,
+        highlight_one=draft.highlights[0],
+        highlight_two=draft.highlights[1],
+        highlight_three=draft.highlights[2],
     )
     db.add(row)
     db.commit()
     db.refresh(row)
     return row
+
+
+async def maybe_store_innings_summary(db: Session, match: Match) -> InningsSummary | None:
+    draft = prepare_innings_summary(db, match)
+    if draft is None:
+        return None
+    generated = await complete(draft.prompt)
+    summary = generated.splitlines()[0][:500] if generated else draft.summary
+    return store_innings_summary(db, draft, summary)
 
 
 def summary_payload(row: InningsSummary) -> dict:

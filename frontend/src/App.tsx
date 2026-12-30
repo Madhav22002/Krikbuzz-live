@@ -16,10 +16,11 @@ import {
   getStoredUser,
   listAdminPredictions,
   listAdminUsers,
-  listBalls,
   listChat,
   listInningsSummaries,
   listMatches,
+  waitForBalls,
+  waitForMatches,
   listPredictions,
   login,
   matchSocketUrl,
@@ -537,7 +538,7 @@ export default function App() {
       return
     }
     setMatchesState('loading')
-    listMatches(token)
+    waitForMatches(token)
       .then((rows) => {
         setMatches(rows)
         const live = rows.find((item) => item.id === 'demo') ?? rows[0]
@@ -551,6 +552,8 @@ export default function App() {
               ? `Offline scorecard from ${new Date(cached.savedAt).toLocaleTimeString()}`
               : 'You are offline. Showing the last saved scorecard.',
           )
+        } else {
+          setOfflineNote(null)
         }
       })
       .catch(() => {
@@ -574,7 +577,7 @@ export default function App() {
     setBalls([])
     setInningsSummaries([])
     setCommentary({})
-    listBalls(token, match.id, 0)
+    waitForBalls(token, match.id, 0)
       .then(async (ballRows) => {
         if (cancelled) return
         setBalls(ballRows)
@@ -585,6 +588,10 @@ export default function App() {
         setCommentary(nextCommentary)
         setFeedState(ballRows.length ? 'idle' : 'empty')
         setFeedReady(true)
+        if (navigator.onLine) {
+          setOffline(false)
+          setOfflineNote(null)
+        }
         setInningsSummaries([])
         saveScorecard(match, ballRows, nextCommentary)
         try {
@@ -774,6 +781,10 @@ export default function App() {
           setMatches(rows)
           const live = rows.find((item) => item.id === 'demo') ?? rows[0]
           if (live) setFeedPaused(Boolean(live.feed_paused))
+          if (navigator.onLine) {
+            setOffline(false)
+            setOfflineNote(null)
+          }
         })
         .catch(() => undefined)
       getLeaderboard(token, match.id)

@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -7,6 +8,7 @@ from fastapi.responses import JSONResponse
 
 from app.config import get_settings
 from app.db import SessionLocal
+from app.keepalive import keep_render_awake
 from app.redis_bus import bus
 from app.routers import admin, auth, health, matches, push, ws
 from app.seed import seed_data
@@ -24,9 +26,15 @@ async def lifespan(_app: FastAPI):
     hub.bind_loop()
     await bus.start()
     simulator.start()
+    keep_task = asyncio.create_task(keep_render_awake())
     try:
         yield
     finally:
+        keep_task.cancel()
+        try:
+            await keep_task
+        except asyncio.CancelledError:
+            pass
         await simulator.stop()
         await bus.stop()
         await hub.shutdown()
